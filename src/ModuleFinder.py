@@ -11,7 +11,7 @@ def findAllJSONs(folderPath):
                 foundJSONs.append(os.path.join(root, file))
     return foundJSONs
 
-validPackages = ["renderer", "environment", "cell", "loader", "loader data"]
+validPackages = ["executor", "renderer", "environment", "cell", "loader", "loader data"]
 def validatePackageJSON(JSON):
     output = False
     if "package type" in JSON and JSON["package type"] in validPackages and "package name" in JSON and JSON["package name"] != "" and "package path" in JSON and JSON["package path"] != "":
@@ -64,11 +64,16 @@ def filterJSONsByType(JSONList, packageType):
     return filteredList
 
 def removeJSONsWithoutDependencies(JSONList):
+    executors = filterJSONsByType(JSONList, "executor")
     renderers = filterJSONsByType(JSONList, "renderer")
     environments = filterJSONsByType(JSONList, "environment")
     cellPacks = filterJSONsByType(JSONList, "cell")
     loaders = filterJSONsByType(JSONList, "loader")
     loaderData = filterJSONsByType(JSONList, "loader data")
+
+    executorClassNames = []
+    for executor in executors:
+        executorClassNames.append(executor["package class"])
 
     rendererClassNames = []
     for renderer in renderers:
@@ -77,7 +82,7 @@ def removeJSONsWithoutDependencies(JSONList):
     validEnvironments = []
     environmentClassNames = []
     for environment in environments:
-        if "renderer class" in environment and environment["renderer class"] != "" and environment["renderer class"] in rendererClassNames:
+        if "renderer class" in environment and environment["renderer class"] != "" and environment["renderer class"] in rendererClassNames and environment["executor class"] != "" and environment["executor class"] in executorClassNames:
             environmentClassNames.append(environment["package class"])
             validEnvironments.append(environment)
                     
@@ -114,7 +119,10 @@ def removeJSONsWithoutDependencies(JSONList):
                 loaderDatum["complete"] = complete
                 validLoaderData.append(loaderDatum)
 
-    return (renderers, validEnvironments, validCellPacks, validLoaders, validLoaderData)
+    return (executors, renderers, validEnvironments, validCellPacks, validLoaders, validLoaderData)
+
+def loadExecutor(executorJSON):
+    return loadRenderer(executorJSON)
 
 def loadRenderer(rendererJSON):
     moduleSpec = importlib.util.spec_from_file_location(rendererJSON["package name"], rendererJSON["package path"])

@@ -6,13 +6,14 @@ from PyQt6.QtWidgets import (
     QListWidgetItem, QSpacerItem, QStatusBar, QFrame,
     QDialog, QMessageBox
 )
-from PyQt6.QtCore import Qt, QTimer, QSize, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, QSize, pyqtSignal, QUrl
 from PyQt6.QtGui import QAction, QActionGroup, QIcon, QKeyEvent, QPixmap, QImage, QMouseEvent, QFont
+import html
 import ModuleFinder
 import os
 import sys
-from CellExecutor import CellExecutor
 from ExportFunctions import ExportFunction, ControlElement
+from base_classes.CellExecutor import CellExecutor
 from base_classes.Cell import Cell
 
 class WelcomeScreen(QMainWindow):
@@ -25,6 +26,7 @@ class WelcomeScreen(QMainWindow):
 
         self.selectedEnvironment = None
         self.selectedRenderer = None
+        self.selectedExecutor = None
         self.selectedCells = []
 
         # introduction
@@ -86,83 +88,120 @@ class WelcomeScreen(QMainWindow):
         self.beginButton.clicked.connect(self.beginClicked)
         buttonLayout.addWidget(self.beginButton)
 
+        moduleIconSize = QSize(32, 32)
+        self.moduleList.setIconSize(moduleIconSize)
+        self.cellList.setIconSize(moduleIconSize)
+
         self.reloadClicked()
 
     def findPackages(self):
         path = os.path.join(getFilePath(), "packages")
-        self.foundPackages = ModuleFinder.findPackageJSONs(path)
+
+        (self.executors, self.renderers, self.environments, self.cellPacks, self.loaders, self.loaderData) = ModuleFinder.removeJSONsWithoutDependencies(ModuleFinder.findPackageJSONs(path)        )
 
     def populateModuleList(self):
-
-        self.moduleListItems = []
         self.moduleList.clear()
 
-        renderers = ModuleFinder.filterJSONsByType(self.foundPackages, "renderer")
-        environments = ModuleFinder.filterJSONsByType(self.foundPackages, "environment")
-
-        for renderer in renderers:                
-            item = listItemBuilder(renderer, bold = True)
+        for environment in self.environments:
+            item = listItemBuilder(environment)
+            item.setData(
+                Qt.ItemDataRole.UserRole,
+                environment
+            )
             self.moduleList.addItem(item)
-            self.moduleListItems.append(renderer)
-            rendererClass = renderer["package class"]
 
-            for environment in environments:
-                if rendererClass == environment["renderer class"]:                  
-                    item = listItemBuilder(environment, 3)
-                    self.moduleList.addItem(item)
-                    self.moduleListItems.append(environment)
-
-    def moduleSelectionChanged(self, item):
+    def moduleSelectionChanged(self, currentItem, previousItem):
         self.unselectCellPack()
-        moduleIndex = self.moduleList.row(item)
-        module = self.moduleListItems[moduleIndex]
-        self.setModuleInfoText(moduleInfoBuilder(module))
+        self.cellList.clear()
+        self.selectedCells = []
 
-        if module["package type"] == "environment":
-            self.selectedEnvironment = module
-            for packIndex in range(moduleIndex, -1, -1):
-                if self.moduleListItems[packIndex]["package type"] == "renderer":
-                    self.selectedRenderer = self.moduleListItems[packIndex]
-                    break
+        self.selectedEnvironment = None
+        self.selectedRenderer = None
+        self.selectedExecutor = None
 
-            self.beginButton.setEnabled(True)
-            self.populateCellPackList(module)
-        else:
-            self.selectedEnvironment = None
-            self.selectedRenderer = None
-            self.selectedCells = []
-
+        if currentItem is None:
+            self.setModuleInfoText("")
             self.beginButton.setDisabled(True)
-            self.cellList.clear()
+            return
 
+        environment = currentItem.data(Qt.ItemDataRole.UserRole)
+
+        if environment is None:
+            self.setModuleInfoText("")
+            self.beginButton.setDisabled(True)
+            return
+
+        self.selectedEnvironment = environment
+        dependenciesAvailable = self.selectEnvironmentDependencies(environment)
+
+        imageWidth = self.moduleList.iconSize().width()
+        configurationText = configurationInfoBuilder(self.selectedEnvironment, self.selectedRenderer, self.selectedExecutor, imageWidth)
+
+        self.setModuleInfoText(configurationText)
+        self.populateCellPackList(environment)
+        self.beginButton.setEnabled(dependenciesAvailable)
 
     def populateCellPackList(self, selectedModule):
         if selectedModule["package type"] != "environment":
             return
+
         self.cellList.clear()
         self.selectedCells = []
 
-        cellPacks = ModuleFinder.filterJSONsByType(self.foundPackages, "cell")
-
-        for cellPack in cellPacks:
+        for cellPack in self.cellPacks:
             if cellPack["environment class"] == selectedModule["package class"]:
                 item = listItemBuilder(cellPack)
                 self.cellList.addItem(item)
                 self.selectedCells.append(cellPack)
 
 
-    def cellPackSelectionChanged(self, item):
-        packIndex = self.cellList.row(item)
-        
-        if packIndex == -1:
+    def cellPackSelectionChanged(self, currentItem, previousItem):
+        if currentItem is None:
+            if self.selectedEnvironment is not None:
+                imageWidth = self.moduleList.iconSize().width()
+                configurationText = configurationInfoBuilder(self.selectedEnvironment, self.selectedRenderer, self.selectedExecutor, imageWidth)
+                self.setModuleInfoText(configurationText)
+
             return
 
-        module = self.selectedCells[packIndex]
-        self.setModuleInfoText(moduleInfoBuilder(module))
+        packIndex = self.cellList.row(currentItem)
 
+        if packIndex < 0 or packIndex >= len(self.selectedCells):
+            return
+
+        cellPack = self.selectedCells[packIndex]
+        self.setModuleInfoText(moduleInfoBuilder(cellPack))
+
+
+    def selectEnvironmentDependencies(self, environment):
+        rendererClass = environment.get("renderer class")
+        executorClass = environment.get("executor class")
+    
+        self.selectedRenderer = next(
+            (
+                renderer
+                for renderer in self.renderers
+                if renderer.get("package class") == rendererClass
+            ),
+            None
+        )
+    
+        self.selectedExecutor = next(
+            (
+                executor
+                for executor in self.executors
+                if executor.get("package class") == executorClass
+            ),
+            None
+        )
+    
+        return (
+            self.selectedRenderer is not None
+            and self.selectedExecutor is not None
+        )
 
     def setModuleInfoText(self, text):
-        self.moduleInfo.setText(text)
+        self.moduleInfo.setHtml(text)
 
     def reloadClicked(self):
         self.findPackages()
@@ -181,27 +220,43 @@ class WelcomeScreen(QMainWindow):
         self.cellList.clearSelection()
 
     def beginClicked(self):
-        if not self.selectedRenderer or not self.selectedEnvironment:
+        if (self.selectedRenderer is None or self.selectedExecutor is None or self.selectedEnvironment is None):
             return
-        
-        loaders = ModuleFinder.filterJSONsByType(self.foundPackages, "loader")
-        loaderData = ModuleFinder.filterJSONsByType(self.foundPackages, "loader data")
 
         loaderList = []
         loaderDataList = []
 
-        for loader in loaders:
+        for loader in self.loaders:
             environmentClass = loader["environment class"]
-            if environmentClass == self.selectedEnvironment["package class"] or environmentClass == "any":
+
+            if (
+                environmentClass == self.selectedEnvironment["package class"]
+                or environmentClass == "any"
+            ):
                 dataList = []
-                for loaderDatum in loaderData:
-                    if loaderDatum["loader class"] == loader["package class"] and loaderDatum["environment class"] == self.selectedEnvironment["package class"]:
+
+                for loaderDatum in self.loaderData:
+                    if (
+                        loaderDatum["loader class"]
+                        == loader["package class"]
+                        and loaderDatum["environment class"]
+                        == self.selectedEnvironment["package class"]
+                    ):
                         dataList.append(loaderDatum)
+
                 if len(dataList) > 0:
                     loaderList.append(loader)
                     loaderDataList.append(dataList)
 
-        mainScreen = MainScreen(self.selectedRenderer, self.selectedEnvironment, self.selectedCells, loaderList, loaderDataList)
+        mainScreen = MainScreen(
+            self.selectedExecutor,
+            self.selectedRenderer,
+            self.selectedEnvironment,
+            self.selectedCells,
+            loaderList,
+            loaderDataList
+        )
+
         self.setCentralWidget(mainScreen)
         self.resize(1000, 750)
 
@@ -209,7 +264,7 @@ class WelcomeScreen(QMainWindow):
         self.close()  
 
 class MainScreen(QMainWindow):
-    def __init__(self, rendererData, environmentData, cellPackDataList, loaderList, loaderDataList):
+    def __init__(self, executorData, rendererData, environmentData, cellPackDataList, loaderList, loaderDataList):
         super().__init__()
         self.loaderList = loaderList
         self.loaderDataList = loaderDataList
@@ -421,24 +476,30 @@ class MainScreen(QMainWindow):
 
         rendererExportsOuterLayout.addWidget(rendererExports)
 
-        self.reload(rendererData, environmentData, cellPackDataList)
+        self.reload(executorData, rendererData, environmentData, cellPackDataList)
 
-    def reload(self, rendererData, environmentData, cellPackDataList):
+    def reload(self, executorData, rendererData, environmentData, cellPackDataList):
         self.exportTimers = []
-        # get references to main modules
+
         rendererReference = ModuleFinder.loadRenderer(rendererData)
+        executorReference = ModuleFinder.loadExecutor(executorData)
         environmentReference = ModuleFinder.loadEnvironment(environmentData)
 
-        if rendererReference == None or environmentReference == None:
+        if (
+            rendererReference is None
+            or executorReference is None
+            or environmentReference is None
+        ):
             self.loadingFailed()
             return
-        
-        # instantiate main modules and connect them
-        self.renderer = rendererReference(self.simulationImageLabel.width(), self.simulationImageLabel.height())
+
+        self.renderer = rendererReference(
+            self.simulationImageLabel.width(),
+            self.simulationImageLabel.height()
+        )
+
         self.environment = environmentReference(self.renderer)
-
-        self.executor = CellExecutor(self.environment, [])
-
+        self.executor = executorReference(self.environment)
         self.environment._setExecutor(self.executor)
 
         if self.executor == None:
@@ -629,7 +690,7 @@ class MainScreen(QMainWindow):
         self.cellCountLabel.setText("Cell count: " + str(cellCount))
     
     def updateSimulationView(self):
-        self.simulationImageLabel.setPixmap(QPixmap.fromImage(QImage.fromData(self.renderer.render(self.executor.cellList))))
+        self.simulationImageLabel.setPixmap(QPixmap.fromImage(QImage.fromData(self.renderer.render(self.executor._listCellData()))))
 
     def updateStepCount(self):
         stepCount = self.stepCount
@@ -977,6 +1038,56 @@ def moduleInfoBuilder(metadata):
         infoText += metadata["package description"]
     elif "cell description" in metadata:
         infoText += metadata["cell description"]
+
+    return infoText
+
+def moduleImageBuilder(metadata, width=32):
+    imagePath = metadata.get("package image path")
+
+    if not imagePath or not os.path.exists(imagePath):
+        imagePath = os.path.join(getFilePath(), "icons", "missing.png")
+
+    imageUrl = QUrl.fromLocalFile(os.path.abspath(imagePath)).toString()
+
+    return f'<img src="{html.escape(imageUrl)}" width="{width}">'
+
+def configurationInfoBuilder(environment, renderer, executor, imageWidth=32):
+    infoText = moduleInfoBuilder(environment)
+    infoText += "<hr>"
+    infoText += "<h3>Configuration</h3>"
+
+    rendererClass = environment.get("renderer class")
+    executorClass = environment.get("executor class")
+
+    infoText += configurationModuleInfoBuilder("Renderer", renderer, rendererClass, imageWidth)
+    infoText += configurationModuleInfoBuilder("Executor", executor, executorClass, imageWidth)
+
+    return infoText
+
+
+
+def configurationModuleInfoBuilder(moduleType, metadata, requiredClass, imageWidth=32):
+    if metadata is None:
+        missingName = requiredClass or "Unknown module"
+        return f'<h4>{html.escape(moduleType)}</h4><p style="color: #c00000;">Missing: {html.escape(str(missingName))}</p>'
+
+    moduleName = metadata.get("package name", f"Unnamed {moduleType.lower()}")
+    authorName = metadata.get("author name")
+    description = metadata.get("package description")
+    imageHtml = moduleImageBuilder(metadata, imageWidth)
+
+    infoText = f"<h4>{html.escape(moduleType)}</h4>"
+    infoText += '<table cellspacing="0" cellpadding="0"><tr>'
+    infoText += f'<td valign="middle">{imageHtml}</td>'
+    infoText += '<td width="8"></td>'
+    infoText += f'<td valign="middle"><b>{html.escape(str(moduleName))}</b></td>'
+    infoText += "</tr></table>"
+
+    if authorName:
+        infoText += f"by: {html.escape(str(authorName))}<br>"
+
+    if description:
+        infoText += f"<p>{html.escape(str(description))}</p>"
 
     return infoText
 
