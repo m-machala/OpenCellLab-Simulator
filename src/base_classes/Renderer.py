@@ -15,6 +15,9 @@ class Renderer(ABC):
         self._setOutputResolution(outputResolutionW, outputResolutionH)
         self._exportFunctions = []
 
+    def getExportFunctions(self):
+        return tuple(self._exportFunctions)
+
     # The render function should return an image in the output resolution 
     # set in the constructor/setOutputResolution function.
     @abstractmethod

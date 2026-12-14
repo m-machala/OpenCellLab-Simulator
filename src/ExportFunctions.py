@@ -1,4 +1,5 @@
 from enum import Enum
+import re
 
 class ControlElement(Enum):
     # no additional arguments. function does not need input variables
@@ -16,8 +17,144 @@ class ControlElement(Enum):
     SPINBOX = 6
 
 class ExportFunction():
-    def __init__(self, functionReference, name, controlElement, additionalArguments = []):
+    def __init__(
+        self,
+        functionReference,
+        name,
+        controlElement,
+        additionalArguments=None,
+        identifier=None,
+        valueGetter=None,
+        valueSetter=None,
+    ):
+        if identifier is not None and (not isinstance(identifier, str) or not identifier):
+            raise ValueError("Explicit control identifiers must be non-empty strings")
         self.functionReference = functionReference
         self.name = name
         self.controlElement = controlElement
-        self.additionalArguments = additionalArguments
+        self.additionalArguments = list(additionalArguments or [])
+        self.identifier = identifier or self._identifierFromName(name)
+        self.identifierIsExplicit = identifier is not None
+        self.valueGetter = valueGetter
+        self.valueSetter = valueSetter
+
+    @staticmethod
+    def _identifierFromName(name):
+        identifier = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+        return identifier or "control"
+
+    def getValue(self):
+        if self.valueGetter is None:
+            raise ValueError("Control '{}' does not expose its current value".format(self.identifier))
+        return self.valueGetter()
+
+    def setValue(self, value):
+        if self.controlElement in (ControlElement.SLIDER, ControlElement.SPINBOX):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError("Control '{}' requires an integer value".format(self.identifier))
+            minimum, maximum = self.additionalArguments[:2]
+            if value < minimum or value > maximum:
+                raise ValueError(
+                    "Control '{}' must be between {} and {}".format(
+                        self.identifier, minimum, maximum
+                    )
+                )
+            setter = self.valueSetter or self.functionReference
+            setter(value)
+            return
+
+        if self.controlElement == ControlElement.CHECKBOX:
+            if not isinstance(value, bool):
+                raise TypeError("Control '{}' requires a boolean value".format(self.identifier))
+            if self.valueSetter is None:
+                raise TypeError(
+                    "Control '{}' does not expose a boolean setter".format(self.identifier)
+                )
+            self.valueSetter(value)
+            return
+
+        if self.controlElement == ControlElement.RADIOBUTTON:
+            if not isinstance(value, bool):
+                raise TypeError("Control '{}' requires a boolean value".format(self.identifier))
+            if value:
+                self.invoke()
+            return
+
+        raise TypeError("Control '{}' is an action, not a settable value".format(self.identifier))
+
+    def invoke(self):
+        if self.controlElement not in (
+            ControlElement.BUTTON,
+            ControlElement.REPEATINGBUTTON,
+            ControlElement.RADIOBUTTON,
+            ControlElement.CHECKBOX,
+        ):
+            raise TypeError("Control '{}' is not an action".format(self.identifier))
+        return self.functionReference()
+
+
+class ModuleControls:
+    def __init__(self, exportFunctions):
+        self._controls = {}
+        controls = [
+            control
+            for control in exportFunctions
+            if not isinstance(control, str)
+        ]
+        explicit_ids = [
+            control.identifier
+            for control in controls
+            if isinstance(control, ExportFunction) and control.identifierIsExplicit
+        ]
+        seen_explicit_ids = set()
+        for identifier in explicit_ids:
+            if identifier in seen_explicit_ids:
+                raise ValueError(
+                    "Duplicate explicit module control identifier: {}".format(identifier)
+                )
+            seen_explicit_ids.add(identifier)
+
+        for control in controls:
+            if not isinstance(control, ExportFunction):
+                raise TypeError("Module controls must be ExportFunction instances or section labels")
+            identifier = control.identifier
+            if not control.identifierIsExplicit:
+                base_identifier = identifier
+                suffix = 2
+                while identifier in self._controls or identifier in explicit_ids:
+                    identifier = "{}_{}".format(base_identifier, suffix)
+                    suffix += 1
+                control.identifier = identifier
+            self._controls[identifier] = control
+
+    def __iter__(self):
+        return iter(self._controls.values())
+
+    def __contains__(self, identifier):
+        return identifier in self._controls
+
+    def get(self, identifier):
+        try:
+            return self._controls[identifier]
+        except KeyError:
+            raise KeyError("Unknown module control: {}".format(identifier))
+
+    def describe(self):
+        descriptions = []
+        for control in self._controls.values():
+            description = {
+                "id": control.identifier,
+                "name": control.name,
+                "type": control.controlElement.name.lower(),
+                "arguments": list(control.additionalArguments),
+            }
+            if control.valueGetter is not None:
+                description["value"] = control.getValue()
+            descriptions.append(description)
+        return descriptions
+
+    def set_value(self, identifier, value):
+        return self.get(identifier).setValue(value)
+
+    def invoke(self, identifier):
+        return self.get(identifier).invoke()

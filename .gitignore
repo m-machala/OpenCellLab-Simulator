@@ -1,6 +1,7 @@
 tmp/
 src/packages/*
 !src/packages/README.txt
+src/scripts/*
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

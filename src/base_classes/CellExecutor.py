@@ -30,6 +30,14 @@ class CellExecutor(ABC):
     def getCellCount(self):
         pass
 
+    def getCells(self):
+        """Return a shallow collection of live Cell objects for script access."""
+        raise NotImplementedError(
+            "{} must implement getCells() to expose live cells to scripts".format(
+                type(self).__name__
+            )
+        )
+
     # function for renderers to access cell data to render. should return a list of cell data structures
     @abstractmethod
     def _listCellData(self):

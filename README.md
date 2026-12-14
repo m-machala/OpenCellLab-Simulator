@@ -44,4 +44,59 @@ Mandatory fields for the metadata files are:
   "cell class" - cell packs - name of the class of the current cell which you want to import into the simulation
   "cell name" - cell packs - name of the current cell which will be shown in the simulation
 
+## Headless control and data collection
+
+Run a Python control script without starting the GUI:
+
+```text
+python src\main.py --headless path\to\simulation_script.py
+```
+
+The script can create a session from installed module packages, load an existing loader template, and access the live cells:
+
+```python
+import csv
+from SimulationSession import SimulationSession
+
+session = SimulationSession.from_packages(
+    "Simple2DEnvironment",
+    cell_pack_names=["Game of Life"],
+)
+
+try:
+    session.load_template(
+        "JSON Loader",
+        r"src\packages\OpenCellLab-Modules\src\JsonLoader\2D Glider.json",
+    )
+
+    # cells is a tuple of live Cell objects; cellData and cellBrain are not copies.
+    cell = session.cells[0]
+    cell.cellData["experiment_label"] = "tracked"
+    # Brain attributes are specific to the selected cell pack.
+    # cell.cellBrain.some_plugin_state = value
+    # If changing position or other indexed data, call session.cells_changed().
+
+    with open("simulation-data.csv", "w", newline="", encoding="utf-8") as output_file:
+        writer = csv.writer(output_file)
+        writer.writerow(["step", "cell_type", "x", "y"])
+        for step in range(100):
+            session.stepSimulation()
+            for cell in session.cells:
+                writer.writerow([
+                    step + 1,
+                    type(cell.cellBrain).__name__,
+                    cell.cellData["xPosition"],
+                    cell.cellData["yPosition"],
+                ])
+                # Read plugin-specific brain fields directly here as needed.
+finally:
+    session.close()
+```
+
+`session.stepSimulation()` advances one simulation cycle. `session.cells` is a tuple of live `Cell` references, not copies, so script code can loop through cells and directly read or modify `cell.cellData` and `cell.cellBrain`. Use `session.add_cell()` and `session.remove_cell()` for structural changes. After changing position or other data used by an environment's indexes, call `session.cells_changed()` so the environment can refresh them. Mutate cells between steps; do not modify live cell state while an executor is running a step in another thread.
+
+Environment and renderer controls can be inspected with `session.environment_controls.describe()` and `session.renderer_controls.describe()`. Set a value control by its identifier, for example `session.environment_controls.set_value("top_energy", 20)` for the Energy 2D environment. Action controls can be invoked with `session.environment_controls.invoke("control_id")`. Module authors can supply explicit identifiers and current-value getters when constructing `ExportFunction`; boolean controls that should be set programmatically can also provide a `valueSetter`. The GUI and scripts use the same exported controls.
+
+Omitting `cell_pack_names` loads all compatible cell packs; specify names to load only the packs your script needs. `session.step_count` counts completed session steps from session creation. `load_template()` replaces the current cell population by default, matching the GUI's Load action; pass `replace=False` to append instead. Templates continue to initialize cells through the existing loader system. They are not simulation snapshots and do not save internal cell-brain state.
+
 

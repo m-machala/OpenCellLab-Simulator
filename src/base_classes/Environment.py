@@ -22,6 +22,8 @@ class Environment(ABC):
     def _setExecutor(self, cellExecutor):
         self._cellExecutor = cellExecutor
 
+    def getExportFunctions(self):
+        return tuple(self._exportFunctions)
     # This function is called every time all of the active cells have been executed, and are ready for the next loop
     def _cellsCycled(self):
         pass

@@ -15,6 +15,7 @@ import sys
 from ExportFunctions import ExportFunction, ControlElement
 from base_classes.CellExecutor import CellExecutor
 from base_classes.Cell import Cell
+from SimulationSession import SimulationSession
 
 class WelcomeScreen(QMainWindow):
     def __init__(self):
@@ -481,40 +482,30 @@ class MainScreen(QMainWindow):
     def reload(self, executorData, rendererData, environmentData, cellPackDataList):
         self.exportTimers = []
 
-        rendererReference = ModuleFinder.loadRenderer(rendererData)
-        executorReference = ModuleFinder.loadExecutor(executorData)
-        environmentReference = ModuleFinder.loadEnvironment(environmentData)
-
-        if (
-            rendererReference is None
-            or executorReference is None
-            or environmentReference is None
-        ):
-            self.loadingFailed()
+        try:
+            self.session = SimulationSession.from_metadata(
+                executorData,
+                rendererData,
+                environmentData,
+                cellPackDataList,
+                self.simulationImageLabel.width(),
+                self.simulationImageLabel.height(),
+                self.loaderList,
+                [item for loaderGroup in self.loaderDataList for item in loaderGroup],
+            )
+        except RuntimeError as error:
+            self.loadingFailed(str(error))
             return
 
-        self.renderer = rendererReference(
-            self.simulationImageLabel.width(),
-            self.simulationImageLabel.height()
-        )
-
-        self.environment = environmentReference(self.renderer)
-        self.executor = executorReference(self.environment)
-        self.environment._setExecutor(self.executor)
-
-        if self.executor == None:
-            self.loadingFailed()
-            return
+        self.renderer = self.session.renderer
+        self.environment = self.session.environment
+        self.executor = self.session.executor
 
         # load cell list and save cell references
         self.cellListWidget.clear()
         self.cellList = []
         self.allCellReferences = []
-        for pack in cellPackDataList:
-            foundCells = ModuleFinder.loadCellPack(pack)
-            if len(foundCells) == 0:
-                continue
-
+        for pack, foundCells in self.session.cell_pack_entries:
             self.cellList.append((None, pack))    
             item = listItemBuilder(pack, bold = True)
             self.cellListWidget.addItem(item)
@@ -530,14 +521,14 @@ class MainScreen(QMainWindow):
 
         # renderer exports
         self.radioGroupsRenderer = {}
-        for exportFunction in self.renderer._exportFunctions:
+        for exportFunction in self.renderer.getExportFunctions():
             element = self.buildExportElement(exportFunction, True)
             self.rendererExportsInnerLayout.addWidget(element)
         self.rendererExportsInnerLayout.addStretch(1)
 
         # environment exports
         self.radioGroupsEnvironment = {}
-        for exportFunction in self.environment._exportFunctions:
+        for exportFunction in self.environment.getExportFunctions():
             element = self.buildExportElement(exportFunction, False)
             self.environmentExportsInnerLayout.addWidget(element)
         self.environmentExportsInnerLayout.addStretch(1)
@@ -545,8 +536,8 @@ class MainScreen(QMainWindow):
         self.possibleCellUpdate()
         self.pauseSimulation()
         
-    def loadingFailed(self):
-        print("Loading error")
+    def loadingFailed(self, message="Loading error"):
+        print(message)
 
     def cellListSelectionChanged(self, item):
         cellIndex = self.cellListWidget.row(item)
@@ -565,14 +556,14 @@ class MainScreen(QMainWindow):
         outputElement = None
         if controlElement == ControlElement.BUTTON:
             outputElement = QPushButton(exportFunction.name)
-            outputElement.clicked.connect(exportFunction.functionReference)
+            outputElement.clicked.connect(exportFunction.invoke)
 
         elif controlElement == ControlElement.REPEATINGBUTTON:
             outputElement = QPushButton(exportFunction.name)
 
             timer = QTimer()
             timer.setInterval(exportFunction.additionalArguments[0])
-            timer.timeout.connect(exportFunction.functionReference)
+            timer.timeout.connect(exportFunction.invoke)
             
             outputElement.pressed.connect(timer.start)
             outputElement.released.connect(timer.stop)
@@ -594,11 +585,18 @@ class MainScreen(QMainWindow):
                 radioGroups[exportFunction.additionalArguments[0]] = newGroup
                 newGroup.addButton(outputElement)
                 outputElement.setChecked(True)
-            outputElement.clicked.connect(exportFunction.functionReference)
+            outputElement.clicked.connect(
+                lambda checked=False, function=exportFunction: function.invoke()
+                if checked
+                else None
+            )
                 
         elif controlElement == ControlElement.CHECKBOX:
             outputElement = QCheckBox(exportFunction.name)
-            outputElement.clicked.connect(exportFunction.functionReference)
+            if exportFunction.valueSetter is not None:
+                outputElement.clicked.connect(exportFunction.setValue)
+            else:
+                outputElement.clicked.connect(exportFunction.invoke)
 
         elif controlElement == ControlElement.SLIDER:
             outputElement = QWidget()
@@ -635,7 +633,7 @@ class MainScreen(QMainWindow):
             outputLayout.addWidget(valueLabel, alignment=Qt.AlignmentFlag.AlignHCenter)
 
             slider.valueChanged.connect(setValue)
-            slider.valueChanged.connect(exportFunction.functionReference)
+            slider.valueChanged.connect(exportFunction.setValue)
             slider.valueChanged.connect(self.possibleCellUpdate)
             
         elif controlElement == ControlElement.SPINBOX:
@@ -650,7 +648,7 @@ class MainScreen(QMainWindow):
             spinbox.setMinimum(exportFunction.additionalArguments[0])
             spinbox.setMaximum(exportFunction.additionalArguments[1])
             spinbox.setValue(exportFunction.additionalArguments[2])
-            spinbox.valueChanged.connect(exportFunction.functionReference)
+            spinbox.valueChanged.connect(exportFunction.setValue)
             outputLayout.addWidget(spinbox)
 
             if isRenderer:
@@ -667,8 +665,7 @@ class MainScreen(QMainWindow):
     
     def simulationTimerTriggered(self):
         steps = self.stepSizeSpinBox.value()
-        for _ in range(steps):
-            self.executor._cycleCells()
+        self.session.step(steps)
         self.stepCount += steps
         self.possibleCellUpdate()
 
@@ -707,7 +704,7 @@ class MainScreen(QMainWindow):
 
     def clearClicked(self):
         self.stopSimulation()
-        self.executor.clearCells()
+        self.session.clear_cells()
         self.possibleCellUpdate()
 
     def resizeEvent(self, event):
@@ -901,14 +898,13 @@ class MainScreen(QMainWindow):
             selectedLoader = dialog.selectedLoader
             selectedData = dialog.selectedLoaderData
             
-            loaderRef = ModuleFinder.loadLoader(selectedLoader)
-            if not loaderRef or not selectedData:
+            if not selectedData:
                 return
             
-            self.clearClicked()
+            self.stopSimulation()
+            self.stepCount = 0
 
-            loaderInstance = loaderRef(self.executor, self.environment)
-            loaderInstance.load(selectedData["package path"], self.allCellReferences)
+            self.session.load_template(selectedLoader, selectedData)
             
             #print(f"Executing Load: {selectedData['package name']} via {selectedLoader['package name']}")
             self.possibleCellUpdate()
