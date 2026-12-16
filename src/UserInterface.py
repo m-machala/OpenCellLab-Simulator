@@ -3,7 +3,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QListWidget, QTextEdit, QToolBar,
     QMainWindow, QCheckBox, QScrollArea, QRadioButton, 
     QButtonGroup, QSlider, QSpinBox, QSizePolicy,
-    QListWidgetItem, QSpacerItem, QStatusBar, QFrame,
+    QListWidgetItem, QTreeWidget, QTreeWidgetItem, QSpacerItem, QStatusBar, QFrame,
     QDialog, QMessageBox
 )
 from PyQt6.QtCore import Qt, QTimer, QSize, pyqtSignal, QUrl
@@ -421,7 +421,8 @@ class MainScreen(QMainWindow):
         cellLabel = QLabel("Cells")
         cellListOuterLayout.addWidget(cellLabel)
 
-        self.cellListWidget = QListWidget()
+        self.cellListWidget = QTreeWidget()
+        self.cellListWidget.setHeaderHidden(True)
         self.cellListWidget.currentItemChanged.connect(self.cellListSelectionChanged)
         cellListOuterLayout.addWidget(self.cellListWidget)
 
@@ -441,28 +442,31 @@ class MainScreen(QMainWindow):
         exportLayout = QHBoxLayout()
         mainLayout.addLayout(exportLayout, 1)
 
-        # environment exports
+        # cell pack exports
 
-        environmentExportsOuterLayout = QVBoxLayout()
-        exportLayout.addLayout(environmentExportsOuterLayout, 1)
+        cellPackExportsOuterLayout = QVBoxLayout()
+        exportLayout.addLayout(cellPackExportsOuterLayout, 1)
 
-        environmentExportsLabel = QLabel("Environment Settings")
-        environmentExportsOuterLayout.addWidget(environmentExportsLabel)
+        cellPackExportsLabel = QLabel("Cell Pack Settings")
+        cellPackExportsOuterLayout.addWidget(cellPackExportsLabel)
 
-        environmentExports = QScrollArea()
-        environmentExports.setWidgetResizable(True)
-        environmentExportsContainer = QWidget()
-        environmentExports.setWidget(environmentExportsContainer)
+        cellPackExports = QScrollArea()
+        cellPackExports.setWidgetResizable(True)
+        cellPackExportsContainer = QWidget()
+        cellPackExports.setWidget(cellPackExportsContainer)
 
-        self.environmentExportsInnerLayout = QVBoxLayout()
-        environmentExportsContainer.setLayout(self.environmentExportsInnerLayout)
+        self.cellPackExportsInnerLayout = QVBoxLayout()
+        cellPackExportsContainer.setLayout(self.cellPackExportsInnerLayout)
 
-        environmentExportsOuterLayout.addWidget(environmentExports)
+        cellPackExportsOuterLayout.addWidget(cellPackExports)
 
-        # renderer exports
+        # renderer and environment exports
+
+        moduleExportsLayout = QVBoxLayout()
+        exportLayout.addLayout(moduleExportsLayout, 1)
 
         rendererExportsOuterLayout = QVBoxLayout()
-        exportLayout.addLayout(rendererExportsOuterLayout, 1)
+        moduleExportsLayout.addLayout(rendererExportsOuterLayout, 1)
 
         rendererExportsLabel = QLabel("Renderer Settings")
         rendererExportsOuterLayout.addWidget(rendererExportsLabel)
@@ -476,6 +480,22 @@ class MainScreen(QMainWindow):
         rendererExportsContainer.setLayout(self.rendererExportsInnerLayout)
 
         rendererExportsOuterLayout.addWidget(rendererExports)
+
+        environmentExportsOuterLayout = QVBoxLayout()
+        moduleExportsLayout.addLayout(environmentExportsOuterLayout, 1)
+
+        environmentExportsLabel = QLabel("Environment Settings")
+        environmentExportsOuterLayout.addWidget(environmentExportsLabel)
+
+        environmentExports = QScrollArea()
+        environmentExports.setWidgetResizable(True)
+        environmentExportsContainer = QWidget()
+        environmentExports.setWidget(environmentExportsContainer)
+
+        self.environmentExportsInnerLayout = QVBoxLayout()
+        environmentExportsContainer.setLayout(self.environmentExportsInnerLayout)
+
+        environmentExportsOuterLayout.addWidget(environmentExports)
 
         self.reload(executorData, rendererData, environmentData, cellPackDataList)
 
@@ -507,14 +527,19 @@ class MainScreen(QMainWindow):
         self.allCellReferences = []
         for pack, foundCells in self.session.cell_pack_entries:
             self.cellList.append((None, pack))    
-            item = listItemBuilder(pack, bold = True)
-            self.cellListWidget.addItem(item)
+            packItem = treeItemBuilder(pack, bold=True)
+            packItem.setData(0, Qt.ItemDataRole.UserRole, (None, pack))
 
             for cellIndex in range(len(foundCells)):
                 self.allCellReferences.append(foundCells[cellIndex][0])
-                item = listItemBuilder(foundCells[cellIndex][1], 3)
-                self.cellListWidget.addItem(item)
-                self.cellList.append(foundCells[cellIndex])
+                cellEntry = foundCells[cellIndex]
+                cellItem = treeItemBuilder(cellEntry[1])
+                cellItem.setData(0, Qt.ItemDataRole.UserRole, cellEntry)
+                packItem.addChild(cellItem)
+                self.cellList.append(cellEntry)
+
+            self.cellListWidget.addTopLevelItem(packItem)
+            packItem.setExpanded(False)
 
         # load export functions
         # TODO: proper export cleaning
@@ -539,9 +564,13 @@ class MainScreen(QMainWindow):
     def loadingFailed(self, message="Loading error"):
         print(message)
 
-    def cellListSelectionChanged(self, item):
-        cellIndex = self.cellListWidget.row(item)
-        module = self.cellList[cellIndex]
+    def cellListSelectionChanged(self, item, previousItem=None):
+        if item is None:
+            return
+
+        module = item.data(0, Qt.ItemDataRole.UserRole)
+        if module is None:
+            return
 
         self.cellInfo.setText(moduleInfoBuilder(module[1]))
         if "cell description" in module[1]:
@@ -1011,6 +1040,13 @@ def listItemBuilder(metadata, spaceWidth = 0, bold = False):
     font.setBold(bold)
     item.setFont(font)
 
+    return item
+
+def treeItemBuilder(metadata, bold=False):
+    listItem = listItemBuilder(metadata, bold=bold)
+    item = QTreeWidgetItem([listItem.text()])
+    item.setIcon(0, listItem.icon())
+    item.setFont(0, listItem.font())
     return item
 
 def moduleInfoBuilder(metadata):
