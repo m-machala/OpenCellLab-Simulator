@@ -97,6 +97,15 @@ finally:
 
 Environment and renderer controls can be inspected with `session.environment_controls.describe()` and `session.renderer_controls.describe()`. Set a value control by its identifier, for example `session.environment_controls.set_value("top_energy", 20)` for the Energy 2D environment. Action controls can be invoked with `session.environment_controls.invoke("control_id")`. Module authors can supply explicit identifiers and current-value getters when constructing `ExportFunction`; boolean controls that should be set programmatically can also provide a `valueSetter`. The GUI and scripts use the same exported controls.
 
+Cell pack modules may optionally define a module-level `getExportFunctions()` function that returns `ExportFunction` objects and section labels, just like environment and renderer controls. These functions can update module-level variables that the pack's cell classes read to adjust their behavior. The GUI displays each loaded pack's controls in its own collapsed-by-default group. In scripts, `session.cell_pack_controls` contains `(pack_metadata, controls)` pairs; use `controls.describe()`, `controls.set_value(...)`, or `controls.invoke(...)`. For example:
+
+```python
+for pack, controls in session.cell_pack_controls:
+    print(pack["package name"], controls.describe())
+
+session.get_cell_pack_controls("Game of Life").invoke("control_id")
+```
+
 Omitting `cell_pack_names` loads all compatible cell packs; specify names to load only the packs your script needs. `session.step_count` counts completed session steps from session creation. `load_template()` replaces the current cell population by default, matching the GUI's Load action; pass `replace=False` to append instead. Templates continue to initialize cells through the existing loader system. They are not simulation snapshots and do not save internal cell-brain state.
 
 

@@ -13,6 +13,7 @@ class SimulationSession:
         cell_pack_entries=None,
         loader_packages=None,
         loader_data=None,
+        cell_pack_controls=None,
     ):
         self.renderer = renderer
         self.environment = environment
@@ -20,6 +21,7 @@ class SimulationSession:
         self.cell_pack_entries = list(cell_pack_entries or [])
         self.loader_packages = list(loader_packages or [])
         self.loader_data = list(loader_data or [])
+        self.cell_pack_controls = list(cell_pack_controls or [])
         self.cell_classes = [
             cell_reference
             for _, cell_entries in self.cell_pack_entries
@@ -59,13 +61,15 @@ class SimulationSession:
         environment._setExecutor(executor)
 
         cell_pack_entries = []
+        cell_pack_controls = []
         for pack in cell_pack_data or []:
-            found_cells = ModuleFinder.loadCellPack(pack)
+            found_cells, export_functions = ModuleFinder.loadCellPackWithExports(pack)
             if not found_cells:
                 if strict_cell_packs:
                     raise RuntimeError("Could not load cell pack '{}'".format(pack["package name"]))
                 continue
             cell_pack_entries.append((pack, found_cells))
+            cell_pack_controls.append((pack, ModuleControls(export_functions)))
 
         return cls(
             renderer,
@@ -74,6 +78,7 @@ class SimulationSession:
             cell_pack_entries,
             loader_packages,
             loader_data,
+            cell_pack_controls,
         )
 
     @classmethod
@@ -157,6 +162,15 @@ class SimulationSession:
     def cells(self):
         """Return live Cell references; mutate them between simulation steps."""
         return self.executor.getCells()
+
+    def get_cell_pack_controls(self, pack_name):
+        pack = self._find_package(
+            [pack for pack, _ in self.cell_pack_controls], pack_name, "cell pack"
+        )
+        for loaded_pack, controls in self.cell_pack_controls:
+            if loaded_pack is pack:
+                return controls
+        raise RuntimeError("Cell pack controls were not loaded")
 
     @property
     def step_count(self):

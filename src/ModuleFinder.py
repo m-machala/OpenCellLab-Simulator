@@ -141,11 +141,11 @@ def loadRenderer(rendererJSON):
 def loadEnvironment(environmentJSON):
     return loadRenderer(environmentJSON)
 
-def loadCellPack(cellPackJSON):
+def loadCellPackWithExports(cellPackJSON):
     cells = []
     moduleSpec = importlib.util.spec_from_file_location(cellPackJSON["package name"], cellPackJSON["package path"])
     if moduleSpec is None:
-        return cells
+        return cells, ()
     
     foundModule = importlib.util.module_from_spec(moduleSpec) 
     try:
@@ -155,8 +155,21 @@ def loadCellPack(cellPackJSON):
             classReference = getattr(foundModule, cellType["cell class"])
             cells.append((classReference, cellType))
 
-    except Exception as e:
-        pass        
+    except Exception:
+        return cells, ()
+
+    getExportFunctions = getattr(foundModule, "getExportFunctions", None)
+    if getExportFunctions is None:
+        exportFunctions = ()
+    elif not callable(getExportFunctions):
+        raise TypeError("Cell pack getExportFunctions must be callable")
+    else:
+        exportFunctions = getExportFunctions()
+
+    return cells, exportFunctions
+
+def loadCellPack(cellPackJSON):
+    cells, _ = loadCellPackWithExports(cellPackJSON)
     return cells
 
 def loadLoader(loaderJSON):

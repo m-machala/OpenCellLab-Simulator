@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (
     QMainWindow, QCheckBox, QScrollArea, QRadioButton, 
     QButtonGroup, QSlider, QSpinBox, QSizePolicy,
     QListWidgetItem, QTreeWidget, QTreeWidgetItem, QSpacerItem, QStatusBar, QFrame,
-    QDialog, QMessageBox
+    QDialog, QMessageBox, QToolButton, QGroupBox
 )
 from PyQt6.QtCore import Qt, QTimer, QSize, pyqtSignal, QUrl
 from PyQt6.QtGui import QAction, QActionGroup, QIcon, QKeyEvent, QPixmap, QImage, QMouseEvent, QFont
@@ -452,10 +452,17 @@ class MainScreen(QMainWindow):
 
         cellPackExports = QScrollArea()
         cellPackExports.setWidgetResizable(True)
+        cellPackExports.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         cellPackExportsContainer = QWidget()
+        cellPackExportsContainer.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
         cellPackExports.setWidget(cellPackExportsContainer)
 
         self.cellPackExportsInnerLayout = QVBoxLayout()
+        self.cellPackExportsInnerLayout.setAlignment(Qt.AlignmentFlag.AlignTop)
         cellPackExportsContainer.setLayout(self.cellPackExportsInnerLayout)
 
         cellPackExportsOuterLayout.addWidget(cellPackExports)
@@ -542,21 +549,79 @@ class MainScreen(QMainWindow):
             packItem.setExpanded(False)
 
         # load export functions
-        # TODO: proper export cleaning
 
         # renderer exports
         self.radioGroupsRenderer = {}
         for exportFunction in self.renderer.getExportFunctions():
-            element = self.buildExportElement(exportFunction, True)
+            element = self.buildExportElement(
+                exportFunction, self.radioGroupsRenderer, refreshOnChange=True
+            )
             self.rendererExportsInnerLayout.addWidget(element)
         self.rendererExportsInnerLayout.addStretch(1)
 
         # environment exports
         self.radioGroupsEnvironment = {}
         for exportFunction in self.environment.getExportFunctions():
-            element = self.buildExportElement(exportFunction, False)
+            element = self.buildExportElement(exportFunction, self.radioGroupsEnvironment)
             self.environmentExportsInnerLayout.addWidget(element)
         self.environmentExportsInnerLayout.addStretch(1)
+
+        for pack, controls in self.session.cell_pack_controls:
+            control_sections = controls.sections
+            if not any(section_controls for _, section_controls in control_sections):
+                continue
+
+            groupButton = QToolButton()
+            groupButton.setText(pack["package name"])
+            groupButton.setCheckable(True)
+            groupButton.setChecked(False)
+            groupButton.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            groupButton.setArrowType(Qt.ArrowType.RightArrow)
+            groupButton.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+            )
+
+            groupContents = QWidget()
+            groupContents.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+            )
+            groupLayout = QVBoxLayout(groupContents)
+            groupLayout.setContentsMargins(12, 0, 0, 0)
+            radioGroups = {}
+            for section_name, section_controls in control_sections:
+                if not section_controls:
+                    continue
+                if section_name is None:
+                    sectionLayout = groupLayout
+                else:
+                    sectionGroup = QGroupBox(section_name)
+                    sectionGroup.setSizePolicy(
+                        QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+                    )
+                    sectionLayout = QVBoxLayout(sectionGroup)
+                    groupLayout.addWidget(sectionGroup)
+                for exportFunction in section_controls:
+                    element = self.buildExportElement(
+                        exportFunction, radioGroups, refreshOnChange=True
+                    )
+                    element.setSizePolicy(
+                        QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+                    )
+                    sectionLayout.addWidget(element)
+            groupLayout.addStretch(1)
+            groupContents.hide()
+
+            groupButton.toggled.connect(
+                lambda expanded, contents=groupContents, button=groupButton: (
+                    contents.setVisible(expanded),
+                    button.setArrowType(
+                        Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+                    ),
+                )
+            )
+            self.cellPackExportsInnerLayout.addWidget(groupButton)
+            self.cellPackExportsInnerLayout.addWidget(groupContents)
+        self.cellPackExportsInnerLayout.addStretch(1)
 
         self.possibleCellUpdate()
         self.pauseSimulation()
@@ -576,9 +641,10 @@ class MainScreen(QMainWindow):
         if "cell description" in module[1]:
             self.executor.selectCellBrainReference(module[0])
 
-    def buildExportElement(self, exportFunction, isRenderer):
+    def buildExportElement(self, exportFunction, radioGroups, refreshOnChange=False):
         if isinstance(exportFunction, str):
             label = QLabel("<b>" + exportFunction + "</b>")
+            label.setWordWrap(True)
             return label
         
         controlElement = exportFunction.controlElement
@@ -600,11 +666,6 @@ class MainScreen(QMainWindow):
             self.exportTimers.append(timer)
 
         elif controlElement == ControlElement.RADIOBUTTON:
-            if isRenderer:
-                radioGroups = self.radioGroupsRenderer
-            else:
-                radioGroups = self.radioGroupsEnvironment
-
             outputElement = QRadioButton(exportFunction.name)
 
             if exportFunction.additionalArguments[0] in radioGroups:
@@ -637,6 +698,7 @@ class MainScreen(QMainWindow):
             maximumValue = exportFunction.additionalArguments[1]
 
             label = QLabel("<b>" + exportFunction.name + "</b>")
+            label.setWordWrap(True)
             outputLayout.addWidget(label)
 
             rangeLayout = QHBoxLayout()
@@ -672,6 +734,7 @@ class MainScreen(QMainWindow):
             outputElement.setLayout(outputLayout)
 
             label = QLabel("<b>" + exportFunction.name + "</b>")
+            label.setWordWrap(True)
             outputLayout.addWidget(label)
             spinbox = QSpinBox()
             spinbox.setMinimum(exportFunction.additionalArguments[0])
@@ -680,7 +743,7 @@ class MainScreen(QMainWindow):
             spinbox.valueChanged.connect(exportFunction.setValue)
             outputLayout.addWidget(spinbox)
 
-            if isRenderer:
+            if refreshOnChange:
                 spinbox.valueChanged.connect(self.possibleCellUpdate)
 
         if outputElement != None:

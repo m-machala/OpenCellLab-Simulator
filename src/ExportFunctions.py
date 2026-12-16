@@ -96,14 +96,22 @@ class ExportFunction():
 class ModuleControls:
     def __init__(self, exportFunctions):
         self._controls = {}
-        controls = [
-            control
-            for control in exportFunctions
-            if not isinstance(control, str)
-        ]
+        self._sections = []
+        current_section = None
+        controls = []
+        for control in exportFunctions:
+            if isinstance(control, str):
+                current_section = [control, []]
+                self._sections.append(current_section)
+                continue
+            if current_section is None:
+                current_section = [None, []]
+                self._sections.append(current_section)
+            controls.append((control, current_section))
+
         explicit_ids = [
             control.identifier
-            for control in controls
+            for control, _ in controls
             if isinstance(control, ExportFunction) and control.identifierIsExplicit
         ]
         seen_explicit_ids = set()
@@ -114,7 +122,7 @@ class ModuleControls:
                 )
             seen_explicit_ids.add(identifier)
 
-        for control in controls:
+        for control, section in controls:
             if not isinstance(control, ExportFunction):
                 raise TypeError("Module controls must be ExportFunction instances or section labels")
             identifier = control.identifier
@@ -126,9 +134,17 @@ class ModuleControls:
                     suffix += 1
                 control.identifier = identifier
             self._controls[identifier] = control
+            section[1].append(control)
 
     def __iter__(self):
         return iter(self._controls.values())
+
+    @property
+    def sections(self):
+        return tuple(
+            (name, tuple(controls))
+            for name, controls in self._sections
+        )
 
     def __contains__(self, identifier):
         return identifier in self._controls
@@ -141,16 +157,19 @@ class ModuleControls:
 
     def describe(self):
         descriptions = []
-        for control in self._controls.values():
-            description = {
-                "id": control.identifier,
-                "name": control.name,
-                "type": control.controlElement.name.lower(),
-                "arguments": list(control.additionalArguments),
-            }
-            if control.valueGetter is not None:
-                description["value"] = control.getValue()
-            descriptions.append(description)
+        for section_name, controls in self.sections:
+            for control in controls:
+                description = {
+                    "id": control.identifier,
+                    "name": control.name,
+                    "type": control.controlElement.name.lower(),
+                    "arguments": list(control.additionalArguments),
+                }
+                if section_name is not None:
+                    description["section"] = section_name
+                if control.valueGetter is not None:
+                    description["value"] = control.getValue()
+                descriptions.append(description)
         return descriptions
 
     def set_value(self, identifier, value):
